@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
 
-HEADER_IMAGE_URL = "https://static.brunorachiele.it/rassegnastampa.png"
+HEADER_IMAGE_URL = "https://static.brunorachiele.it/postsettimanali/rassegna_stampa_domenicale_cover.png"
 STATIC_PAGE_URL = "https://www.brunorachiele.it/p/prime-pagine-dei-giornali.html"
 
 PERSONAL_AD_HTML = '<div class="br-ad-slot" data-slot="in-article-1"></div>'
@@ -27,6 +27,53 @@ RSS_QUOTIDIANI_DOMENICA = [
     {"source": "Sky TG24", "url": "https://tg24.sky.it/rss/tg24.xml"},
     {"source": "Il Post", "url": "https://www.ilpost.it/feed/"}
 ]
+
+
+def calcola_pasqua(year):
+    """Calcola la data della Pasqua gregoriana (algoritmo di Meeus/Jones/Butcher)."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return datetime.date(year, month, day)
+
+
+def get_saluto_festivita(today):
+    """Restituisce il buongiorno personalizzato in base alle festività italiane."""
+    festivita_fisse = {
+        (1, 1): "Buongiorno e buon anno",
+        (1, 6): "Buongiorno e buona Epifania",
+        (4, 25): "Buongiorno e buon San Marco",
+        (5, 1): "Buongiorno e buon Primo Maggio",
+        (6, 2): "Buongiorno e buona Festa della Repubblica",
+        (8, 15): "Buongiorno e buon Ferragosto",
+        (11, 1): "Buongiorno e buon Ognissanti",
+        (12, 8): "Buongiorno e buona Immacolata",
+        (12, 24): "Buongiorno e buona vigilia di Natale",
+        (12, 25): "Buongiorno e buon Natale",
+        (12, 26): "Buongiorno e buon Santo Stefano",
+        (12, 31): "Buongiorno e buona vigilia di Capodanno",
+    }
+
+    pasqua = calcola_pasqua(today.year)
+    pasquetta = pasqua + datetime.timedelta(days=1)
+
+    if today == pasqua:
+        return "Buongiorno e buona Pasqua"
+    if today == pasquetta:
+        return "Buongiorno e buona Pasquetta"
+
+    return festivita_fisse.get((today.month, today.day), "Buongiorno")
 
 
 def get_blogger_access_token(client_id, client_secret, refresh_token):
@@ -238,6 +285,7 @@ def main():
     # 1. Autenticazione e controllo anti-duplicato
     access_token = get_blogger_access_token(client_id, client_secret, refresh_token)
     today_formatted = today.strftime("%d/%m/%Y")
+    saluto = get_saluto_festivita(today)
 
     existing_url = sunday_post_already_exists(blog_id, access_token, today_formatted)
     if existing_url:
@@ -350,6 +398,7 @@ def main():
 {custom_css}
 <div class="rassegna-container">
   <img src="{HEADER_IMAGE_URL}" alt="{safe_headline}" class="rassegna-header-img" />
+  <p style="font-size:1.05rem; color:#1e293b; margin-bottom:20px;">{saluto} da <strong>brunorachiele.it</strong>. Ecco la nostra rassegna stampa domenicale del <strong>{today_formatted}</strong> con l'analisi dei principali fatti politici, economici ed esteri della settimana.</p>
   {body_content}
   {rss_headlines_html}
 
