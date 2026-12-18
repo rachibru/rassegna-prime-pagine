@@ -12,7 +12,7 @@ from googleapiclient.discovery import build
 
 TARGET_PAGE_ID = "4213404198440467971"
 STATIC_PAGE_URL = "https://www.brunorachiele.it/p/prime-pagine-dei-giornali.html"
-COVER_IMAGE_URL = "https://static.brunorachiele.it/primepagine.png"
+COVER_IMAGE_URL = "https://static.brunorachiele.it/postsettimanali/rassegna_stampa_cover.png"
 
 STATIC_REPO_DIR = "static_repo/copertine"
 STATIC_BASE_URL = "https://static.brunorachiele.it/copertine"
@@ -65,6 +65,53 @@ GIORNI_ITA = {
 }
 
 PERSONAL_AD_HTML = '<div class="br-ad-slot" data-slot="in-article-1"></div>'
+
+
+def calcola_pasqua(year):
+    """Calcola la data della Pasqua gregoriana (algoritmo di Meeus/Jones/Butcher)."""
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = ((h + l - 7 * m + 114) % 31) + 1
+    return datetime.date(year, month, day)
+
+
+def get_saluto_festivita(today):
+    """Restituisce il buongiorno personalizzato in base alle festività italiane."""
+    festivita_fisse = {
+        (1, 1): "Buongiorno e buon anno",
+        (1, 6): "Buongiorno e buona Epifania",
+        (4, 25): "Buongiorno e buon San Marco",
+        (5, 1): "Buongiorno e buon Primo Maggio",
+        (6, 2): "Buongiorno e buona Festa della Repubblica",
+        (8, 15): "Buongiorno e buon Ferragosto",
+        (11, 1): "Buongiorno e buon Ognissanti",
+        (12, 8): "Buongiorno e buona Immacolata",
+        (12, 24): "Buongiorno e buona vigilia di Natale",
+        (12, 25): "Buongiorno e buon Natale",
+        (12, 26): "Buongiorno e buon Santo Stefano",
+        (12, 31): "Buongiorno e buona vigilia di Capodanno",
+    }
+
+    pasqua = calcola_pasqua(today.year)
+    pasquetta = pasqua + datetime.timedelta(days=1)
+
+    if today == pasqua:
+        return "Buongiorno e buona Pasqua"
+    if today == pasquetta:
+        return "Buongiorno e buona Pasquetta"
+
+    return festivita_fisse.get((today.month, today.day), "Buongiorno")
 
 
 def fetch_and_save_prime_pagine():
@@ -265,6 +312,7 @@ def main():
     today_formatted = f"{today.day} {month_name} {today.year}"
     today_full = f"{day_name} {today_formatted}"
     today_str = today.strftime("%d/%m/%Y")
+    saluto = get_saluto_festivita(today)
 
     # 1. AGGIORNA SEMPRE LA PAGINA EDICOLA FISSA CON LIGHTBOX + ZOOM (SENZA SCHEMA.ORG)
     dynamic_page_title = f"#primepagine del {today_formatted}"
@@ -482,7 +530,7 @@ def main():
     <img src="{COVER_IMAGE_URL}" alt="Rassegna stampa prime pagine {today_full} - brunorachiele.it" style="max-width:100%; height:auto; border-radius:10px;" />
   </div>
 
-  <p>Buongiorno da <strong>brunorachiele.it</strong>. Ecco la rassegna stampa mattutina di <strong>{today_full}</strong> con i principali titoli in apertura su politica, economia ed esteri e l'accesso diretto all'edicola digitale completa dei quotidiani oggi in uscita.</p>
+  <p>{saluto} da <strong>brunorachiele.it</strong>. Ecco la rassegna stampa mattutina di <strong>{today_full}</strong> con i principali titoli in apertura su politica, economia ed esteri e l'accesso diretto all'edicola digitale completa dei quotidiani oggi in uscita.</p>
 
   {headlines_html}
 
