@@ -1,6 +1,7 @@
 import os
 import html
 import json
+import hashlib
 import datetime
 import requests
 import zoneinfo
@@ -17,6 +18,7 @@ EDICOLA_COVER_URL = "https://static.brunorachiele.it/postsettimanali/prime_pagin
 
 STATIC_REPO_DIR = "static_repo/copertine"
 STATIC_BASE_URL = "https://static.brunorachiele.it/copertine"
+STATE_FILE = os.path.join(STATIC_REPO_DIR, "stato_copertine.json")
 
 QUOTIDIANI_MAP = [
     {"slug": "corriere-della-sera", "name": "Corriere della Sera", "url": "https://giornali.it/quotidiani-nazionali/corriere-della-sera/prima-pagina/"},
@@ -115,7 +117,7 @@ def get_saluto_festivita(today):
     return festivita_fisse.get((today.month, today.day), "Buongiorno")
 
 
-def fetch_and_save_prime_pagine():
+def fetch_and_save_prime_pagine(today_iso, today_str):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -123,6 +125,15 @@ def fetch_and_save_prime_pagine():
     }
 
     os.makedirs(STATIC_REPO_DIR, exist_ok=True)
+
+    state = {}
+    if os.path.exists(STATE_FILE):
+        try:
+            with open(STATE_FILE, "r", encoding="utf-8") as f:
+                state = json.load(f)
+        except Exception as e:
+            print(f"[-] Avviso lettura stato_copertine.json: {e}")
+
     papers = []
     session = requests.Session()
 
@@ -166,6 +177,23 @@ def fetch_and_save_prime_pagine():
 
                 img_resp = session.get(img_src, headers=headers, timeout=15)
                 if img_resp.status_code == 200 and len(img_resp.content) > 5000:
+                    img_hash = hashlib.md5(img_resp.content).hexdigest()
+                    prev = state.get(slug, {})
+
+                    if prev.get("hash") != img_hash:
+                        last_date_iso = today_iso
+                        last_date_str = today_str
+                        is_today = True
+                        state[slug] = {
+                            "hash": img_hash,
+                            "date_iso": last_date_iso,
+                            "date_str": last_date_str
+                        }
+                    else:
+                        last_date_iso = prev.get("date_iso", today_iso)
+                        last_date_str = prev.get("date_str", today_str)
+                        is_today = (last_date_iso == today_iso)
+
                     ext = ".webp" if ".webp" in img_src.lower() else (".png" if ".png" in img_src.lower() else ".jpg")
                     filename = f"{slug}{ext}"
                     filepath = os.path.join(STATIC_REPO_DIR, filename)
@@ -181,9 +209,12 @@ def fetch_and_save_prime_pagine():
                     final_url = f"{STATIC_BASE_URL}/{filename}"
                     papers.append({
                         "title": name,
-                        "image_url": final_url
+                        "image_url": final_url,
+                        "is_today": is_today,
+                        "date_str": last_date_str
                     })
-                    print(f"[+] Salvata copertina di {name} -> {final_url}")
+                    stato_log = "OGGI" if is_today else f"ferma al {last_date_str}"
+                    print(f"[+] Salvata copertina di {name} ({stato_log}) -> {final_url}")
                 else:
                     print(f"[-] Download immagine fallito per {name} (HTTP {img_resp.status_code})")
             else:
@@ -191,6 +222,12 @@ def fetch_and_save_prime_pagine():
 
         except Exception as e:
             print(f"[-] Errore durante l'estrazione di {name}: {e}")
+
+    try:
+        with open(STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"[-] Errore salvataggio stato_copertine.json: {e}")
 
     return papers
 
@@ -302,8 +339,10 @@ def main():
     tz_rome = zoneinfo.ZoneInfo("Europe/Rome")
     now_rome = datetime.datetime.now(tz_rome)
     today = now_rome.date()
+    today_iso = today.isoformat()
+    today_str = today.strftime("%d/%m/%Y")
 
-    papers = fetch_and_save_prime_pagine()
+    papers = fetch_and_save_prime_pagine(today_iso, today_str)
     if not papers:
         print("Nessuna copertina estratta. Interruzione.")
         return
@@ -312,23 +351,28 @@ def main():
     month_name = MESI_ITA[today.month]
     today_formatted = f"{today.day} {month_name} {today.year}"
     today_full = f"{day_name} {today_formatted}"
-    today_str = today.strftime("%d/%m/%Y")
     saluto = get_saluto_festivita(today)
 
-    # 1. AGGIORNA LA PAGINA EDICOLA FISSA CON LA NUOVA GRAFICA MAGENTA/PRUGNA + TRICOLORE
+    # 1. AGGIORNA LA PAGINA EDICOLA FISSA (MOBILE-FIRST + MAGENTA/PRUGNA + TRICOLORE + PALLINO STATO)
     dynamic_page_title = f"#primepagine del {today_formatted}"
 
     cards_html = ""
     for idx, p in enumerate(papers):
         safe_title = html.escape(p["title"], quote=True)
+        if p.get("is_today"):
+            status_html = '<span class="pp-status pp-status-today"><span class="pp-dot"></span>Edizione di oggi</span>'
+        else:
+            status_html = f'<span class="pp-status pp-status-old"><span class="pp-dot"></span>Edizione del {p["date_str"]}</span>'
+
         cards_html += f"""
     <div class="paper-card" onclick="openPaperLightbox({idx})" role="button" tabindex="0" aria-label="Ingrandisci prima pagina {safe_title}">
       <div class="paper-img-container">
-        <img src="{p['image_url']}" alt="Prima pagina {safe_title} del {today_str}" loading="lazy" />
+        <img src="{p['image_url']}" alt="Prima pagina {safe_title} del {p['date_str']}" loading="lazy" />
         <span class="zoom-badge">🔍 Ingrandisci</span>
       </div>
       <div class="paper-info">
         <h3>📰 {safe_title}</h3>
+        {status_html}
       </div>
     </div>"""
 
@@ -349,14 +393,16 @@ def main():
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     max-width: 1200px;
     margin: 0 auto;
-    padding: 8px 6px 24px;
+    padding: 8px 6px 28px;
+    box-sizing: border-box;
   }}
+  .prime-pagine-container * {{ box-sizing: border-box; }}
 
   .pp-hero-banner {{
-    margin-bottom: 18px;
-    border-radius: 16px;
+    margin-bottom: 14px;
+    border-radius: 14px;
     overflow: hidden;
-    box-shadow: 0 12px 32px rgba(142, 11, 98, 0.16);
+    box-shadow: 0 10px 26px rgba(142, 11, 98, 0.16);
     border: 1px solid var(--pp-plum-border);
     background: #ffffff;
   }}
@@ -377,9 +423,9 @@ def main():
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 12px;
-    margin-bottom: 24px;
-    padding: 16px 20px;
+    gap: 10px;
+    margin-bottom: 18px;
+    padding: 14px 16px;
     background: linear-gradient(135deg, #ffffff 0%, var(--pp-plum-soft) 100%);
     border-radius: 14px;
     border: 1px solid var(--pp-plum-border);
@@ -397,48 +443,49 @@ def main():
     gap: 6px;
     background: var(--pp-plum);
     color: #ffffff;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 800;
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    padding: 6px 12px;
+    padding: 5px 12px;
     border-radius: 999px;
   }}
   .prime-pagine-header p {{
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     color: #3f1d34;
     margin: 0;
   }}
   .pp-header-hint {{
-    font-size: 0.85rem;
-    font-weight: 600;
+    font-size: 0.8rem;
+    font-weight: 700;
     color: var(--pp-plum);
     background: #ffffff;
     border: 1px solid var(--pp-plum-border);
-    padding: 5px 12px;
+    padding: 5px 11px;
     border-radius: 999px;
   }}
 
   .grid-edicola {{
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 20px;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 18px;
   }}
   .paper-card {{
     background: #ffffff;
     border-radius: 14px;
-    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
     overflow: hidden;
     border: 1px solid #f1e4ed;
     border-top: 3px solid transparent;
     display: flex;
     flex-direction: column;
     cursor: pointer;
-    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   }}
   .paper-card:hover {{
-    transform: translateY(-4px);
-    box-shadow: 0 14px 28px rgba(142, 11, 98, 0.16);
+    transform: translateY(-3px);
+    box-shadow: 0 12px 24px rgba(142, 11, 98, 0.16);
     border-top-color: var(--pp-plum);
   }}
   .paper-img-container {{
@@ -450,72 +497,131 @@ def main():
     width: 100%;
     height: auto;
     display: block;
-    transition: transform 0.25s ease;
-  }}
-  .paper-card:hover .paper-img-container img {{
-    transform: scale(1.02);
   }}
   .zoom-badge {{
     position: absolute;
-    right: 10px;
-    bottom: 10px;
+    right: 8px;
+    bottom: 8px;
     background: rgba(95, 7, 65, 0.88);
     color: #ffffff;
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     font-weight: 700;
-    padding: 5px 11px;
+    padding: 4px 9px;
     border-radius: 999px;
     backdrop-filter: blur(4px);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
   }}
   .paper-info {{
-    padding: 13px 14px;
+    padding: 11px 10px 12px;
     text-align: center;
     background: #ffffff;
     border-top: 1px solid #f5e6f0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
   }}
   .paper-info h3 {{
     margin: 0 !important;
-    font-size: 0.98rem !important;
+    font-size: 0.94rem !important;
+    line-height: 1.25 !important;
     color: var(--pp-plum-dark) !important;
     font-weight: 800 !important;
-    letter-spacing: -0.01em;
   }}
 
-  /* Lightbox con Zoom coordinato */
-  #pp-lightbox {{ display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(24, 6, 18, 0.95); flex-direction: column; }}
+  /* Pallino di stato aggiornamento quotidiano */
+  .pp-status {{
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    line-height: 1.2;
+  }}
+  .pp-dot {{
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }}
+  .pp-status-today {{
+    color: #065f46;
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+  }}
+  .pp-status-today .pp-dot {{
+    background: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+  }}
+  .pp-status-old {{
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+  }}
+  .pp-status-old .pp-dot {{
+    background: #f59e0b;
+  }}
+
+  /* Lightbox con Zoom mobile-friendly */
+  #pp-lightbox {{ display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(24, 6, 18, 0.96); flex-direction: column; }}
   #pp-lightbox.open {{ display: flex; }}
   .pp-lb-bar {{
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 18px;
+    padding: 10px 12px;
     background: linear-gradient(90deg, var(--pp-plum-dark) 0%, var(--pp-plum) 100%);
     color: #fff;
     border-bottom: 1px solid rgba(255,255,255,0.16);
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
   }}
-  .pp-lb-title {{ font-weight: 800; font-size: 1rem; }}
-  .pp-lb-controls {{ display: flex; align-items: center; gap: 8px; }}
+  .pp-lb-title {{ font-weight: 800; font-size: 0.92rem; }}
+  .pp-lb-controls {{ display: flex; align-items: center; gap: 6px; }}
   .pp-lb-btn {{
-    background: rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.18);
     color: #fff;
-    border: 1px solid rgba(255,255,255,0.28);
+    border: 1px solid rgba(255,255,255,0.3);
     border-radius: 8px;
-    padding: 6px 12px;
-    font-size: 0.95rem;
+    min-width: 36px;
+    min-height: 36px;
+    padding: 6px 10px;
+    font-size: 0.92rem;
     font-weight: 700;
     cursor: pointer;
-    transition: background 0.15s ease;
+    touch-action: manipulation;
   }}
   .pp-lb-btn:hover {{ background: rgba(255,255,255,0.3); }}
-  .pp-lb-stage {{ flex: 1; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 20px; position: relative; }}
-  #pp-lb-img {{ max-width: 92vw; max-height: 82vh; width: auto; height: auto; border-radius: 8px; box-shadow: 0 12px 42px rgba(0,0,0,0.6); transition: width 0.15s ease; cursor: zoom-in; }}
+  .pp-lb-stage {{
+    flex: 1;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 12px;
+    position: relative;
+  }}
+  #pp-lb-img {{ max-width: 96vw; max-height: 82vh; width: auto; height: auto; border-radius: 6px; box-shadow: 0 12px 42px rgba(0,0,0,0.6); transition: width 0.15s ease; cursor: zoom-in; }}
   #pp-lb-img.zoomed {{ max-width: none; max-height: none; cursor: zoom-out; }}
-  @media (max-width: 600px) {{
-    .grid-edicola {{ grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 12px; }}
-    .prime-pagine-header {{ padding: 14px; }}
+
+  /* Ottimizzazione smartphone */
+  @media (max-width: 640px) {{
+    .prime-pagine-container {{ padding: 4px 2px 20px; }}
+    .pp-hero-banner {{ border-radius: 10px; margin-bottom: 10px; }}
+    .prime-pagine-header {{ padding: 12px; flex-direction: column; align-items: flex-start; gap: 8px; }}
+    .pp-header-hint {{ width: 100%; text-align: center; }}
+    .grid-edicola {{ grid-template-columns: repeat(2, 1fr); gap: 10px; }}
+    .paper-card {{ border-radius: 11px; }}
+    .paper-info {{ padding: 9px 6px 10px; gap: 5px; }}
+    .paper-info h3 {{ font-size: 0.84rem !important; }}
+    .pp-status {{ font-size: 0.65rem; padding: 2px 7px; }}
+    .zoom-badge {{ font-size: 0.66rem; padding: 3px 7px; right: 6px; bottom: 6px; }}
   }}
 </style>
 
@@ -528,7 +634,7 @@ def main():
   <div class="prime-pagine-header">
     <div class="pp-header-left">
       <span class="pp-date-badge">📅 {today_str}</span>
-      <p>Edicola Digitale di <strong>brunorachiele.it</strong> · {len(papers)} quotidiani italiani ed esteri</p>
+      <p>Edicola Digitale di <strong>brunorachiele.it</strong> · {len(papers)} quotidiani</p>
     </div>
     <span class="pp-header-hint">🔍 Tocca una prima pagina per ingrandirla</span>
   </div>
@@ -595,7 +701,7 @@ def main():
       img.style.width = "";
     }} else {{
       img.classList.add("zoomed");
-      img.style.width = Math.round(ppZoom * 90) + "vw";
+      img.style.width = Math.round(ppZoom * 92) + "vw";
     }}
   }}
 
