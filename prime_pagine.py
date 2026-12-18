@@ -13,6 +13,7 @@ from googleapiclient.discovery import build
 TARGET_PAGE_ID = "4213404198440467971"
 STATIC_PAGE_URL = "https://www.brunorachiele.it/p/prime-pagine-dei-giornali.html"
 COVER_IMAGE_URL = "https://static.brunorachiele.it/postsettimanali/rassegna_stampa_cover.png"
+EDICOLA_COVER_URL = "https://static.brunorachiele.it/postsettimanali/prime_pagine_cover.png"
 
 STATIC_REPO_DIR = "static_repo/copertine"
 STATIC_BASE_URL = "https://static.brunorachiele.it/copertine"
@@ -314,7 +315,7 @@ def main():
     today_str = today.strftime("%d/%m/%Y")
     saluto = get_saluto_festivita(today)
 
-    # 1. AGGIORNA SEMPRE LA PAGINA EDICOLA FISSA CON LIGHTBOX + ZOOM (SENZA SCHEMA.ORG)
+    # 1. AGGIORNA LA PAGINA EDICOLA FISSA CON LA NUOVA GRAFICA MAGENTA/PRUGNA + TRICOLORE
     dynamic_page_title = f"#primepagine del {today_formatted}"
 
     cards_html = ""
@@ -335,36 +336,203 @@ def main():
 
     page_html = f"""
 <style>
-  .prime-pagine-container {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 10px; }}
-  .prime-pagine-header {{ text-align: center; margin-bottom: 20px; padding: 15px; background: #f8fafc; border-radius: 8px; border: 1px solid #e2e8f0; }}
-  .prime-pagine-header p {{ font-size: 0.95rem; color: #4a5568; margin: 0; }}
-  .grid-edicola {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 20px; }}
-  .paper-card {{ background: #ffffff; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.06); overflow: hidden; border: 1px solid #eef2f5; display: flex; flex-direction: column; cursor: pointer; transition: transform 0.18s ease, box-shadow 0.18s ease; }}
-  .paper-card:hover {{ transform: translateY(-3px); box-shadow: 0 10px 24px rgba(11,74,159,0.14); }}
-  .paper-img-container {{ position: relative; overflow: hidden; background: #f1f5f9; }}
-  .paper-img-container img {{ width: 100%; height: auto; display: block; }}
-  .zoom-badge {{ position: absolute; right: 10px; bottom: 10px; background: rgba(15,23,42,0.78); color: #ffffff; font-size: 0.75rem; font-weight: 600; padding: 5px 10px; border-radius: 999px; backdrop-filter: blur(4px); }}
-  .paper-info {{ padding: 14px; text-align: center; background: #ffffff; border-top: 1px solid #f0f4f8; }}
-  .paper-info h3 {{ margin: 0; font-size: 1.02rem !important; color: #1a365d !important; font-weight: 700 !important; }}
+  :root {{
+    --pp-plum: #8e0b62;
+    --pp-plum-dark: #5f0741;
+    --pp-plum-soft: #fdf2f8;
+    --pp-plum-border: #f3d0e6;
+    --pp-green: #008c45;
+    --pp-red: #cd212a;
+  }}
 
-  /* Lightbox con Zoom */
-  #pp-lightbox {{ display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(10, 15, 28, 0.94); flex-direction: column; }}
+  .prime-pagine-container {{
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 8px 6px 24px;
+  }}
+
+  .pp-hero-banner {{
+    margin-bottom: 18px;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(142, 11, 98, 0.16);
+    border: 1px solid var(--pp-plum-border);
+    background: #ffffff;
+  }}
+  .pp-hero-banner img {{
+    width: 100%;
+    height: auto;
+    display: block;
+  }}
+
+  .pp-tricolore {{
+    height: 4px;
+    width: 100%;
+    background: linear-gradient(90deg, var(--pp-green) 0%, var(--pp-green) 33.33%, #f8fafc 33.33%, #f8fafc 66.66%, var(--pp-red) 66.66%, var(--pp-red) 100%);
+  }}
+
+  .prime-pagine-header {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 24px;
+    padding: 16px 20px;
+    background: linear-gradient(135deg, #ffffff 0%, var(--pp-plum-soft) 100%);
+    border-radius: 14px;
+    border: 1px solid var(--pp-plum-border);
+    box-shadow: 0 4px 14px rgba(142, 11, 98, 0.06);
+  }}
+  .pp-header-left {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }}
+  .pp-date-badge {{
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--pp-plum);
+    color: #ffffff;
+    font-size: 0.8rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 6px 12px;
+    border-radius: 999px;
+  }}
+  .prime-pagine-header p {{
+    font-size: 0.95rem;
+    color: #3f1d34;
+    margin: 0;
+  }}
+  .pp-header-hint {{
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--pp-plum);
+    background: #ffffff;
+    border: 1px solid var(--pp-plum-border);
+    padding: 5px 12px;
+    border-radius: 999px;
+  }}
+
+  .grid-edicola {{
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 20px;
+  }}
+  .paper-card {{
+    background: #ffffff;
+    border-radius: 14px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+    border: 1px solid #f1e4ed;
+    border-top: 3px solid transparent;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  }}
+  .paper-card:hover {{
+    transform: translateY(-4px);
+    box-shadow: 0 14px 28px rgba(142, 11, 98, 0.16);
+    border-top-color: var(--pp-plum);
+  }}
+  .paper-img-container {{
+    position: relative;
+    overflow: hidden;
+    background: #f8f2f6;
+  }}
+  .paper-img-container img {{
+    width: 100%;
+    height: auto;
+    display: block;
+    transition: transform 0.25s ease;
+  }}
+  .paper-card:hover .paper-img-container img {{
+    transform: scale(1.02);
+  }}
+  .zoom-badge {{
+    position: absolute;
+    right: 10px;
+    bottom: 10px;
+    background: rgba(95, 7, 65, 0.88);
+    color: #ffffff;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 5px 11px;
+    border-radius: 999px;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  }}
+  .paper-info {{
+    padding: 13px 14px;
+    text-align: center;
+    background: #ffffff;
+    border-top: 1px solid #f5e6f0;
+  }}
+  .paper-info h3 {{
+    margin: 0 !important;
+    font-size: 0.98rem !important;
+    color: var(--pp-plum-dark) !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.01em;
+  }}
+
+  /* Lightbox con Zoom coordinato */
+  #pp-lightbox {{ display: none; position: fixed; inset: 0; z-index: 99999; background: rgba(24, 6, 18, 0.95); flex-direction: column; }}
   #pp-lightbox.open {{ display: flex; }}
-  .pp-lb-bar {{ display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; background: rgba(15,23,42,0.9); color: #fff; border-bottom: 1px solid rgba(255,255,255,0.12); gap: 10px; flex-wrap: wrap; }}
-  .pp-lb-title {{ font-weight: 700; font-size: 1rem; }}
+  .pp-lb-bar {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    background: linear-gradient(90deg, var(--pp-plum-dark) 0%, var(--pp-plum) 100%);
+    color: #fff;
+    border-bottom: 1px solid rgba(255,255,255,0.16);
+    gap: 10px;
+    flex-wrap: wrap;
+  }}
+  .pp-lb-title {{ font-weight: 800; font-size: 1rem; }}
   .pp-lb-controls {{ display: flex; align-items: center; gap: 8px; }}
-  .pp-lb-btn {{ background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.22); border-radius: 8px; padding: 6px 12px; font-size: 0.95rem; font-weight: 700; cursor: pointer; }}
-  .pp-lb-btn:hover {{ background: rgba(255,255,255,0.26); }}
+  .pp-lb-btn {{
+    background: rgba(255,255,255,0.16);
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.28);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 0.95rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.15s ease;
+  }}
+  .pp-lb-btn:hover {{ background: rgba(255,255,255,0.3); }}
   .pp-lb-stage {{ flex: 1; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 20px; position: relative; }}
-  #pp-lb-img {{ max-width: 92vw; max-height: 82vh; width: auto; height: auto; border-radius: 6px; box-shadow: 0 12px 40px rgba(0,0,0,0.5); transition: width 0.15s ease; cursor: zoom-in; }}
+  #pp-lb-img {{ max-width: 92vw; max-height: 82vh; width: auto; height: auto; border-radius: 8px; box-shadow: 0 12px 42px rgba(0,0,0,0.6); transition: width 0.15s ease; cursor: zoom-in; }}
   #pp-lb-img.zoomed {{ max-width: none; max-height: none; cursor: zoom-out; }}
-  @media (max-width: 600px) {{ .grid-edicola {{ grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 12px; }} }}
+  @media (max-width: 600px) {{
+    .grid-edicola {{ grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 12px; }}
+    .prime-pagine-header {{ padding: 14px; }}
+  }}
 </style>
 
 <div class="prime-pagine-container">
-  <div class="prime-pagine-header">
-    <p>Edicola Digitale di <strong>brunorachiele.it</strong> - Aggiornata al <strong>{today_str}</strong> · Tocca una prima pagina per ingrandirla</p>
+  <div class="pp-hero-banner">
+    <img src="{EDICOLA_COVER_URL}" alt="Prime Pagine - Edicola dei Quotidiani di brunorachiele.it" loading="eager" />
+    <div class="pp-tricolore"></div>
   </div>
+
+  <div class="prime-pagine-header">
+    <div class="pp-header-left">
+      <span class="pp-date-badge">📅 {today_str}</span>
+      <p>Edicola Digitale di <strong>brunorachiele.it</strong> · {len(papers)} quotidiani italiani ed esteri</p>
+    </div>
+    <span class="pp-header-hint">🔍 Tocca una prima pagina per ingrandirla</span>
+  </div>
+
   <div class="grid-edicola">
     {cards_html}
   </div>
@@ -469,7 +637,7 @@ def main():
         print("[INFO] Oggi è domenica: salto il post breve per evitare doppioni con la Rassegna Stampa Domenicale.")
         return
 
-    # 3. DAL LUNEDÌ AL SABATO CREA IL NUOVO ARTICOLO GIORNALIERO CON SINTESI EDITORIALE PULITA
+    # 3. DAL LUNEDÌ AL SABATO CREA IL NUOVO ARTICOLO GIORNALIERO
     post_title = f"Prime pagine dei quotidiani di oggi {today_full}: i titoli in edicola"
     existing_url = post_already_exists_today(blogger_service, blog_id, post_title)
     if existing_url:
