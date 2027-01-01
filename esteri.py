@@ -178,7 +178,6 @@ NOTIZIE DEL GIORNO:
             msg = client.messages.create(
                 model="claude-haiku-5-5",
                 max_tokens=3000,
-                temperature=0.5,
                 messages=[{"role": "user", "content": prompt}],
             )
             raw = msg.content[0].text.strip()
