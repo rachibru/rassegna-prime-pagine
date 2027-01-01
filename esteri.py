@@ -294,7 +294,7 @@ def build_page_html(items, briefs, now_rome):
 
 <div class="br-world-wrap">
   <figure class="br-world-cover">
-    <img src="[https://static.brunorachiele.it/internazionale.png](https://static.brunorachiele.it/internazionale.png)"
+    <img src="https://static.brunorachiele.it/internazionale.png"
          alt="Esteri e notizie internazionali su brunorachiele.it"
          loading="eager" />
   </figure>
