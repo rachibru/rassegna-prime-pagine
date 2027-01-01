@@ -71,3 +71,11 @@ jobs:
             git diff --staged --quiet || git commit -m "Aggiornamento storico_rassegna.json"
             git push
           fi
+
+      - name: Aggiorna pagina Esteri (Notizie dal Mondo)
+        env:
+          BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
+          BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
+          BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
+          BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
+        run: python esteri.py
