@@ -180,7 +180,10 @@ NOTIZIE DEL GIORNO:
                 max_tokens=3000,
                 messages=[{"role": "user", "content": prompt}],
             )
-            raw = msg.content[0].text.strip()
+            raw = next(
+                (block.text.strip() for block in msg.content if getattr(block, "type", None) == "text"),
+                "",
+            )
             raw = re.sub(r"^```json\s*", "", raw, flags=re.IGNORECASE)
             raw = re.sub(r"\s*```$", "", raw).strip()
             return json.loads(raw)
@@ -629,7 +632,7 @@ def build_page_html(items, briefs, now_rome):
 
 
 def update_blogger_page(blog_id, page_id, access_token, title, content):
-    url = f"https://www.googleapis.com/blogger/v3/blogs/(https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
+    url = f"[https://www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
