@@ -8,6 +8,9 @@ on:
     - cron: '12 5 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,7 +34,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 feedparser google-genai google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
+          pip install requests beautifulsoup4 feedparser anthropic google-api-python-client google-auth google-auth-oauthlib google-auth-httplib2
 
       - name: Run Prime Pagine script
         env:
@@ -50,11 +53,21 @@ jobs:
           git commit -m "Aggiornamento copertine quotidiane" || exit 0
           git push
 
-      - name: Run Rassegna Stampa Domenicale
+      - name: Run Rassegna Stampa
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           BLOGGER_BLOG_ID: ${{ secrets.BLOGGER_BLOG_ID }}
           BLOGGER_CLIENT_ID: ${{ secrets.BLOGGER_CLIENT_ID }}
           BLOGGER_CLIENT_SECRET: ${{ secrets.BLOGGER_CLIENT_SECRET }}
           BLOGGER_REFRESH_TOKEN: ${{ secrets.BLOGGER_REFRESH_TOKEN }}
         run: python rassegna.py
+
+      - name: Salva storico rassegna anti-doppioni
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -f storico_rassegna.json ]; then
+            git add storico_rassegna.json
+            git diff --staged --quiet || git commit -m "Aggiornamento storico_rassegna.json"
+            git push
+          fi
