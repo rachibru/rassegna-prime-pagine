@@ -177,7 +177,7 @@ NOTIZIE DEL GIORNO:
             print(f"Tentativo {attempt}/2: Generazione sintesi e approfondimenti Esteri con claude-haiku-5-5...")
             msg = client.messages.create(
                 model="claude-haiku-5-5",
-                max_tokens=3000,
+                max_tokens=10000,
                 messages=[{"role": "user", "content": prompt}],
             )
             raw = next(
@@ -632,8 +632,7 @@ def build_page_html(items, briefs, now_rome):
 
 
 def update_blogger_page(blog_id, page_id, access_token, title, content):
-    url = f"[https://www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
-    headers = {
+url = f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}/pages/{page_id}"    headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
     }
