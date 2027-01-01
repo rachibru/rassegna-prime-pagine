@@ -1,12 +1,15 @@
 import os
+import re
 import json
 import html
+import time
 import datetime
 import zoneinfo
 import feedparser
 import requests
 from email.utils import parsedate_to_datetime
 from bs4 import BeautifulSoup
+from anthropic import Anthropic
 
 BLOG_ID = "2828536092616384362"
 PAGE_ID = "7515229457945709243"
@@ -22,6 +25,16 @@ FEEDS = [
     {"nome": "La Repubblica Esteri", "url": "https://www.repubblica.it/rss/esteri/rss2.0.xml"},
     {"nome": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
 ]
+
+AREA_LABELS = {
+    "mondo": "Mondo",
+    "europa": "Europa",
+    "america": "America",
+    "medio-oriente": "Medio Oriente",
+    "asia": "Asia",
+    "africa": "Africa",
+    "cina": "Cina",
+}
 
 AREA_KEYWORDS = {
     "europa": ["europa", "ue ", "unione europea", "bruxelles", "francia", "germania", "spagna", "regno unito", "ucraina", "russia", "parigi", "berlino", "londra", "madrid", "polonia", "nato", "europe"],
@@ -53,7 +66,7 @@ def detect_areas(text):
     for area, keywords in AREA_KEYWORDS.items():
         if any(k in t for k in keywords):
             areas.append(area)
-    return " ".join(areas)
+    return areas
 
 
 def clean_html_text(raw, max_len=None):
@@ -111,6 +124,7 @@ def fetch_world_news(tz_rome):
                     "dt": dt,
                     "date_str": dt.strftime("%d/%m %H:%M"),
                     "areas": areas,
+                    "areas_str": " ".join(areas),
                 })
         except Exception as e:
             print(f"[-] Errore feed {feed['nome']}: {e}")
@@ -119,8 +133,112 @@ def fetch_world_news(tz_rome):
     return items[:40]
 
 
-def build_page_html(items, now_rome):
+def generate_editorial_briefs(items, today_formatted, anthropic_api_key):
+    """Usa Claude Haiku per scrivere il riassunto Mondo e 3-4 approfondimenti per ogni area."""
+    if not anthropic_api_key:
+        print("[-] ANTHROPIC_API_KEY non presente: salto la sintesi AI.")
+        return {}
+
+    news_by_area = {k: [] for k in AREA_LABELS.keys()}
+    for it in items:
+        line = f"[{it['fonte']}] {it['titolo']} - {it['desc']}"
+        for a in it["areas"]:
+            if len(news_by_area[a]) < 8:
+                news_by_area[a].append(line)
+
+    context_blocks = []
+    for area, lines in news_by_area.items():
+        if lines:
+            context_blocks.append(f"### AREA: {area}\n" + "\n".join(f"- {l}" for l in lines))
+
+    prompt = f"""Oggi è il {today_formatted}.
+Sei un analista geopolitico e giornalista di orientamento liberal-conservatore per brunorachiele.it.
+Basandoti TASSATIVAMENTE sulle notizie reali fornite qui sotto (non inventare nulla), restituisci ESCLUSIVAMENTE un oggetto JSON valido (senza markdown, senza ```json) con questa struttura esatta:
+
+{{
+  "mondo": "<p>Un riassunto editoriale chiaro e analitico di 2 brevi paragrafi sui principali equilibri e fatti internazionali di oggi.</p>",
+  "europa": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}],
+  "america": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}],
+  "medio-oriente": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}],
+  "asia": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}],
+  "africa": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}],
+  "cina": [{{"titolo": "...", "testo": "2-3 frasi di approfondimento", "fonte": "..."}}]
+}}
+
+Per ogni area geografica (escluso "mondo") inserisci da 3 a 4 approfondimenti sulle notizie più importanti effettivamente presenti per quell'area (se un'area ha meno di 3 notizie, inserisci solo quelle disponibili o lascia lista vuota []).
+
+NOTIZIE DEL GIORNO:
+{chr(10).join(context_blocks)}
+"""
+
+    client = Anthropic(api_key=anthropic_api_key)
+    for attempt in range(1, 3):
+        try:
+            print(f"Tentativo {attempt}/2: Generazione sintesi e approfondimenti Esteri con claude-haiku-5-5...")
+            msg = client.messages.create(
+                model="claude-haiku-5-5",
+                max_tokens=3000,
+                temperature=0.5,
+                messages=[{"role": "user", "content": prompt}],
+            )
+            raw = msg.content[0].text.strip()
+            raw = re.sub(r"^```json\s*", "", raw, flags=re.IGNORECASE)
+            raw = re.sub(r"\s*```$", "", raw).strip()
+            return json.loads(raw)
+        except Exception as e:
+            print(f"[-] Errore Claude Esteri (tentativo {attempt}): {e}")
+            time.sleep(4)
+    return {}
+
+
+def build_briefs_html(briefs, today_formatted):
+    """Genera i box HTML (uno per ogni tab) con il riassunto Mondo e gli approfondimenti per area."""
+    blocks = []
+
+    mondo_html = briefs.get("mondo", "")
+    if mondo_html:
+        blocks.append(f"""
+  <section class="br-brief-box" data-brief-area="mondo">
+    <h2 class="br-brief-title">Il punto dal mondo &ndash; {today_formatted}</h2>
+    <div class="br-brief-lead">{mondo_html}</div>
+  </section>""")
+
+    for area_key, area_name in AREA_LABELS.items():
+        if area_key == "mondo":
+            continue
+        deep_list = briefs.get(area_key, [])
+        if not isinstance(deep_list, list) or not deep_list:
+            continue
+
+        cards = []
+        for d in deep_list[:4]:
+            t = html.escape(str(d.get("titolo", "")))
+            txt = html.escape(str(d.get("testo", "")))
+            src = html.escape(str(d.get("fonte", "")))
+            src_html = f'<span class="br-brief-src">Fonte: {src}</span>' if src else ""
+            cards.append(
+                f'<div class="br-brief-item">'
+                f'<h3>{t}</h3>'
+                f'<p>{txt}</p>'
+                f'{src_html}'
+                f'</div>'
+            )
+
+        blocks.append(f"""
+  <section class="br-brief-box" data-brief-area="{area_key}" style="display:none;">
+    <h2 class="br-brief-title">Approfondimenti: {area_name}</h2>
+    <div class="br-brief-grid">
+      {"".join(cards)}
+    </div>
+  </section>""")
+
+    return "\n".join(blocks)
+
+
+def build_page_html(items, briefs, now_rome):
     updated_str = now_rome.strftime("%d/%m/%Y alle %H:%M")
+    today_formatted = now_rome.strftime("%d/%m/%Y")
+    briefs_html = build_briefs_html(briefs, today_formatted)
 
     cards_html = []
     for it in items:
@@ -132,7 +250,7 @@ def build_page_html(items, now_rome):
         desc_tag = f'<p class="br-news-desc">{safe_desc}</p>' if safe_desc else ""
 
         cards_html.append(
-            f'<article class="br-news-card" data-areas="{it["areas"]}">'
+            f'<article class="br-news-card" data-areas="{it["areas_str"]}">'
             f'<div>'
             f'<div class="br-news-top">'
             f'<span class="br-news-source">{safe_fonte}</span>'
@@ -149,38 +267,38 @@ def build_page_html(items, now_rome):
     return f"""<!-- Dati Strutturati SEO / GEO per Google e AI -->
 <script type="application/ld+json">
 {{
-  "@context": "https://schema.org",
+  "@context": "[https://schema.org](https://schema.org)",
   "@type": "CollectionPage",
-  "@id": "https://www.brunorachiele.it/p/esteri.html#webpage",
-  "url": "https://www.brunorachiele.it/p/esteri.html",
+  "@id": "[https://www.brunorachiele.it/p/esteri.html#webpage](https://www.brunorachiele.it/p/esteri.html#webpage)",
+  "url": "[https://www.brunorachiele.it/p/esteri.html](https://www.brunorachiele.it/p/esteri.html)",
   "name": "Esteri e Notizie dal Mondo | brunorachiele.it",
-  "description": "Aggiornamenti dalle principali agenzie e testate internazionali: Europa, America, Medio Oriente, Asia, Africa e Cina su brunorachiele.it.",
+  "description": "Analisi, riassunti e aggiornamenti dalle principali agenzie e testate internazionali: Europa, America, Medio Oriente, Asia, Africa e Cina su brunorachiele.it.",
   "inLanguage": "it-IT",
-  "image": "https://static.brunorachiele.it/internazionale.png",
+  "image": "[https://static.brunorachiele.it/internazionale.png](https://static.brunorachiele.it/internazionale.png)",
   "dateModified": "{now_rome.isoformat()}",
   "isPartOf": {{
     "@type": "WebSite",
-    "@id": "https://www.brunorachiele.it/#website",
+    "@id": "[https://www.brunorachiele.it/#website](https://www.brunorachiele.it/#website)",
     "name": "brunorachiele.it",
-    "url": "https://www.brunorachiele.it/"
+    "url": "[https://www.brunorachiele.it/](https://www.brunorachiele.it/)"
   }},
   "publisher": {{
     "@type": "NewsMediaOrganization",
     "name": "brunorachiele.it",
-    "url": "https://www.brunorachiele.it/"
+    "url": "[https://www.brunorachiele.it/](https://www.brunorachiele.it/)"
   }}
 }}
 </script>
 
 <div class="br-world-wrap">
   <figure class="br-world-cover">
-    <img src="https://static.brunorachiele.it/internazionale.png"
+    <img src="[https://static.brunorachiele.it/internazionale.png](https://static.brunorachiele.it/internazionale.png)"
          alt="Esteri e notizie internazionali su brunorachiele.it"
          loading="eager" />
   </figure>
 
   <p class="br-world-lead">
-    Aggiornamenti di geopolitica, diplomazia, economia globale e attualità dalle principali agenzie e testate internazionali, filtrati per area geografica.
+    Analisi geopolitica, sintesi quotidiane e aggiornamenti dalle principali agenzie e testate internazionali, filtrati per area geografica.
     <span style="display:block; margin-top:4px; font-size:0.82rem; color:#6b7280;">Ultimo aggiornamento: <strong>{updated_str}</strong></span>
   </p>
 
@@ -194,6 +312,9 @@ def build_page_html(items, now_rome):
     <button class="br-tab" data-area="cina">Cina</button>
   </nav>
 
+  {briefs_html}
+
+  <h2 class="br-feed-heading">Tutte le ultime notizie dalle agenzie</h2>
   <div id="br-world-empty" class="br-world-status" style="display:none;">
     Nessuna notizia recente trovata per questa area.
   </div>
@@ -292,6 +413,68 @@ def build_page_html(items, now_rome):
     color: #004b93;
     border-bottom-color: #004b93;
     background: #ffffff;
+  }}
+  .br-brief-box {{
+    background: #f8fafc;
+    border: 1px solid #dbeafe;
+    border-left: 4px solid #004b93;
+    border-radius: 8px;
+    padding: 18px 20px;
+    margin-bottom: 24px;
+  }}
+  .br-brief-title {{
+    font-family: 'Georgia', 'Times New Roman', serif;
+    font-size: 1.25rem;
+    color: #0f172a;
+    margin: 0 0 12px 0;
+  }}
+  .br-brief-lead p {{
+    font-size: 0.98rem;
+    line-height: 1.6;
+    color: #1e293b;
+    margin: 0 0 10px 0;
+  }}
+  .br-brief-lead p:last-child {{
+    margin-bottom: 0;
+  }}
+  .br-brief-grid {{
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 14px;
+  }}
+  .br-brief-item {{
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 12px 14px;
+  }}
+  .br-brief-item h3 {{
+    font-family: 'Georgia', 'Times New Roman', serif;
+    font-size: 0.98rem;
+    color: #004b93;
+    margin: 0 0 6px 0;
+    line-height: 1.3;
+  }}
+  .br-brief-item p {{
+    font-size: 0.86rem;
+    line-height: 1.5;
+    color: #334155;
+    margin: 0 0 6px 0;
+  }}
+  .br-brief-src {{
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #0b4a9f;
+    text-transform: uppercase;
+  }}
+  .br-feed-heading {{
+    font-family: 'Georgia', 'Times New Roman', serif;
+    font-size: 1.15rem;
+    color: #111827;
+    margin: 12px 0 12px 0;
+    border-bottom: 2px solid #004b93;
+    padding-bottom: 6px;
   }}
   .br-world-status {{
     padding: 28px 16px;
@@ -404,9 +587,14 @@ def build_page_html(items, now_rome):
 (function() {{
   const tabs = document.querySelectorAll(".br-tab");
   const cards = document.querySelectorAll(".br-news-card");
+  const briefs = document.querySelectorAll(".br-brief-box");
   const emptyBox = document.getElementById("br-world-empty");
 
   function filterArea(area) {{
+    briefs.forEach(box => {{
+      box.style.display = box.getAttribute("data-brief-area") === area ? "block" : "none";
+    }});
+
     let visible = 0;
     cards.forEach(card => {{
       const areas = (card.getAttribute("data-areas") || "").split(" ");
@@ -442,15 +630,12 @@ def build_page_html(items, now_rome):
 
 
 def update_blogger_page(blog_id, page_id, access_token, title, content):
-    url = f"https://www.googleapis.com/blogger/v3/blogs/{blog_id}/pages/{page_id}"
+    url = f"[https://www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
     }
-    payload = {
-        "title": title,
-        "content": content,
-    }
+    payload = {"title": title, "content": content}
     res = requests.patch(url, headers=headers, json=payload, timeout=30)
     if res.status_code != 200:
         raise RuntimeError(f"Errore aggiornamento pagina Esteri: {res.status_code} - {res.text}")
@@ -465,7 +650,7 @@ def notify_indexnow(url):
             "keyLocation": f"https://{INDEXNOW_HOST}/{INDEXNOW_KEY}.txt",
             "urlList": [url],
         }
-        r = requests.post("https://api.indexnow.org/indexnow", json=payload, timeout=15)
+        r = requests.post("[https://api.indexnow.org/indexnow](https://api.indexnow.org/indexnow)", json=payload, timeout=15)
         print(f"[IndexNow] Stato notifica per {url}: HTTP {r.status_code}")
     except Exception as e:
         print(f"[-] Avviso IndexNow: {e}")
@@ -474,7 +659,9 @@ def notify_indexnow(url):
 def main():
     tz_rome = zoneinfo.ZoneInfo("Europe/Rome")
     now_rome = datetime.datetime.now(tz_rome)
+    today_formatted = now_rome.strftime("%d/%m/%Y")
 
+    anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip("[] ")
     blog_id = os.environ.get("BLOGGER_BLOG_ID", "").strip("[] ") or BLOG_ID
     client_id = os.environ.get("BLOGGER_CLIENT_ID", "").strip("[] ")
     client_secret = os.environ.get("BLOGGER_CLIENT_SECRET", "").strip("[] ")
@@ -491,7 +678,8 @@ def main():
         print("[-] Nessuna notizia estratta, pagina non sovrascritta.")
         return
 
-    page_html = build_page_html(items, now_rome)
+    briefs = generate_editorial_briefs(items, today_formatted, anthropic_api_key)
+    page_html = build_page_html(items, briefs, now_rome)
     update_blogger_page(blog_id, PAGE_ID, access_token, PAGE_TITLE, page_html)
     notify_indexnow(PAGE_URL)
 
