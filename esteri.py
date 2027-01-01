@@ -629,7 +629,7 @@ def build_page_html(items, briefs, now_rome):
 
 
 def update_blogger_page(blog_id, page_id, access_token, title, content):
-    url = f"[https://www.googleapis.com/blogger/v3/blogs/](https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
+    url = f"https://www.googleapis.com/blogger/v3/blogs/(https://www.googleapis.com/blogger/v3/blogs/){blog_id}/pages/{page_id}"
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",
